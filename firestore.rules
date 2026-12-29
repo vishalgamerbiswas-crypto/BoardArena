@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRoom(data) {
+      return data.referenceCode is string && isValidRoomCode(data.referenceCode)
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.gameType in ['LUDO', 'SNAKES_LADDERS']
+        && data.maxPlayers is int
+        && ((data.gameType == 'LUDO' && data.maxPlayers >= 2 && data.maxPlayers <= 6)
+            || (data.gameType == 'SNAKES_LADDERS' && data.maxPlayers >= 2 && data.maxPlayers <= 10))
+        && data.status in ['WAITING', 'PLAYING', 'FINISHED']
+        && data.adminTestEnabled is bool
+        && data.extraRollOnSix is bool
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= data.maxPlayers
+        && data.memberUids[0] is string
+        && data.connectedUids is list && data.connectedUids.size() <= data.maxPlayers
+        && (data.connectedUids.size() == 0 || data.connectedUids[0] is string)
+        && data.players is list && data.players.size() >= 1 && data.players.size() <= data.maxPlayers
+        && data.players[0] is map
+        && data.gameState is map
+        && data.currentTurnIndex is int && data.currentTurnIndex >= 0 && data.currentTurnIndex < data.maxPlayers
+        && data.lastDice is int && data.lastDice >= 0 && data.lastDice <= 6
+        && data.lastDiceRollerUid is string && data.lastDiceRollerUid.size() <= 128
+        && data.turnNonce is int && data.turnNonce >= 0
+        && data.completedTurns is int && data.completedTurns >= 0
+        && data.completedRounds is int && data.completedRounds >= 0
+        && data.matchNumber is int && data.matchNumber >= 1
+        && data.pendingTestRolls is map && data.pendingTestRolls.size() <= 10
+        && data.winnerUid is string && data.winnerUid.size() <= 128
+        && data.winnerName is string && data.winnerName.size() <= 80
+        && data.lastActionLog is string && data.lastActionLog.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function roomKeys() {
+      return [
+        'referenceCode', 'hostUid', 'gameType', 'maxPlayers', 'status',
+        'adminTestEnabled', 'extraRollOnSix', 'memberUids', 'connectedUids',
+        'players', 'gameState', 'currentTurnIndex', 'lastDice', 'lastDiceRollerUid',
+        'turnNonce', 'completedTurns', 'completedRounds', 'matchNumber',
+        'pendingTestRolls', 'winnerUid', 'winnerName', 'lastActionLog',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    function immutableFieldsUnchanged() {
+      return incoming().referenceCode == existing().referenceCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().gameType == existing().gameType
+        && incoming().maxPlayers == existing().maxPlayers
+        && incoming().adminTestEnabled == existing().adminTestEnabled
+        && incoming().createdAt == existing().createdAt;
+    }
+
+    function isHost() {
+      return existing().hostUid == request.auth.uid;
+    }
+
+    function isMember() {
+      return request.auth.uid in existing().memberUids;
+    }
+
+    function isJoinAction() {
+      return existing().status == 'WAITING'
+        && incoming().status == 'WAITING'
+        && !(request.auth.uid in existing().memberUids)
+        && existing().memberUids.size() < existing().maxPlayers
+        && incoming().memberUids.size() == existing().memberUids.size() + 1
+        && request.auth.uid in incoming().memberUids
+        && incoming().memberUids.hasAll(existing().memberUids)
+        && incoming().players.size() == existing().players.size() + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'connectedUids', 'players', 'lastActionLog', 'updatedAt']);
+    }
+
+    function isPresenceAction() {
+      return isMember()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['connectedUids', 'updatedAt']);
+    }
+
+    function isHostControlAction() {
+      return isHost()
+        && (
+          // Start match from WAITING -> PLAYING
+          (existing().status == 'WAITING' && incoming().status == 'PLAYING'
+            && incoming().players.size() >= 2
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'players', 'gameState', 'currentTurnIndex', 'lastDice', 'lastDiceRollerUid', 'turnNonce', 'completedTurns', 'completedRounds', 'pendingTestRolls', 'winnerUid', 'winnerName', 'lastActionLog', 'extraRollOnSix', 'updatedAt']))
+          // Reset match from FINISHED or PLAYING -> new match (clears pendingTestRolls & increments matchNumber)
+          || (incoming().matchNumber == existing().matchNumber + 1
+            && incoming().pendingTestRolls.size() == 0
+            && incoming().winnerUid == ''
+            && incoming().status in ['WAITING', 'PLAYING']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'players', 'gameState', 'currentTurnIndex', 'lastDice', 'lastDiceRollerUid', 'turnNonce', 'completedTurns', 'completedRounds', 'matchNumber', 'pendingTestRolls', 'winnerUid', 'winnerName', 'lastActionLog', 'extraRollOnSix', 'updatedAt']))
+          // Host toggles settings in WAITING or PLAYING
+          || (existing().status in ['WAITING', 'PLAYING']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['extraRollOnSix', 'lastActionLog', 'updatedAt']))
+          // Host updates pendingTestRolls ONLY when room has adminTestEnabled == true
+          || (existing().adminTestEnabled == true
+            && existing().status == 'PLAYING'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pendingTestRolls', 'lastActionLog', 'updatedAt']))
+        );
+    }
+
+    function isGameplayTurnAction() {
+      return isMember()
+        && existing().status == 'PLAYING'
+        && incoming().turnNonce >= existing().turnNonce
+        && incoming().completedTurns >= existing().completedTurns
+        && incoming().completedRounds >= existing().completedRounds
+        // Non-host players can never inject new test dice keys
+        && (isHost() || existing().pendingTestRolls.keys().hasAll(incoming().pendingTestRolls.keys()))
+        // If room is competitive (not adminTestEnabled), pendingTestRolls must remain empty
+        && (existing().adminTestEnabled == true || incoming().pendingTestRolls.size() == 0)
+        // Terminal state cannot jump to arbitrary status except PLAYING -> FINISHED
+        && incoming().status in ['PLAYING', 'FINISHED']
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'players', 'gameState', 'currentTurnIndex', 'lastDice', 'lastDiceRollerUid',
+          'turnNonce', 'completedTurns', 'completedRounds', 'pendingTestRolls',
+          'status', 'winnerUid', 'winnerName', 'lastActionLog', 'connectedUids', 'updatedAt'
+        ]);
+    }
+
+    match /rooms/{roomId} {
+      // Any authenticated user who knows the 6-character Reference Code can get the room to join
+      allow get: if isSignedIn() && isValidId(roomId);
+
+      // List queries strictly scoped to rooms where the caller is a member
+      allow list: if isSignedIn() && resource.data.memberUids.hasAny([request.auth.uid]);
+
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && incoming().referenceCode == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'WAITING'
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().players.size() == 1
+        && incoming().matchNumber == 1
+        && incoming().pendingTestRolls.size() == 0
+        && incoming().keys().hasAll(roomKeys())
+        && incoming().keys().hasOnly(roomKeys())
+        && incoming().createdAt <= request.time
+        && isValidRoom(incoming());
+
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && immutableFieldsUnchanged()
+        && incoming().keys().hasOnly(roomKeys())
+        && (
+          isJoinAction()
+          || isPresenceAction()
+          || isHostControlAction()
+          || isGameplayTurnAction()
+        );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && isHost();
+    }
+  }
+}

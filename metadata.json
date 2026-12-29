@@ -1,0 +1,6 @@
+{
+  "name": "BoardArena",
+  "description": "Multiplayer Ludo (2-6 players) and Snakes & Ladders (2-10 players) board games with offline play, online private rooms via reference code, unique automatic colors, in-game settings, and host dice testing controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

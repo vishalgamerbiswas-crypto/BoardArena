@@ -1,0 +1,49 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Multiplayer Game Room",
+      "description": "Shared real-time room document for Ludo (2-6 players) and Snakes & Ladders (2-10 players).",
+      "type": "object",
+      "properties": {
+        "referenceCode": { "type": "string", "description": "Unique 6-character uppercase room join code matching the document ID." },
+        "hostUid": { "type": "string", "description": "Firebase Auth UID of the room creator and host." },
+        "gameType": { "type": "string", "enum": ["LUDO", "SNAKES_LADDERS"], "description": "Selected board game type." },
+        "maxPlayers": { "type": "integer", "description": "Maximum allowed players (2-6 for Ludo, 2-10 for Snakes & Ladders)." },
+        "status": { "type": "string", "enum": ["WAITING", "PLAYING", "FINISHED"], "description": "Current room lifecycle state." },
+        "adminTestEnabled": { "type": "boolean", "description": "True only for Custom/Test rooms where the authorized host can schedule test dice values." },
+        "extraRollOnSix": { "type": "boolean", "description": "Whether rolling a 6 grants a bonus roll in Snakes & Ladders." },
+        "memberUids": { "type": "array", "description": "Bounded list of Firebase Auth UIDs belonging to this room (max 10)." },
+        "connectedUids": { "type": "array", "description": "Bounded list of currently connected Firebase Auth UIDs." },
+        "players": { "type": "array", "description": "Ordered list of player maps with uid, name, color, seatIndex, and online status." },
+        "gameState": { "type": "object", "description": "Serialized board positions map: token positions, consecutiveSixes, finishedCounts." },
+        "currentTurnIndex": { "type": "integer", "description": "Index into players list indicating whose turn is active." },
+        "lastDice": { "type": "integer", "description": "Last rolled dice value (0 before first roll, 1-6 afterwards)." },
+        "lastDiceRollerUid": { "type": "string", "description": "UID of the player who performed the last dice roll." },
+        "turnNonce": { "type": "integer", "description": "Monotonically increasing turn sequence counter preventing duplicate turns." },
+        "completedTurns": { "type": "integer", "description": "Total completed turns in the current match." },
+        "completedRounds": { "type": "integer", "description": "Total completed full rounds in the current match." },
+        "matchNumber": { "type": "integer", "description": "Match counter incremented when starting a new match reset." },
+        "pendingTestRolls": { "type": "object", "description": "Map of playerColor -> forced dice value (1-6), only writable by host in Custom/Test rooms." },
+        "winnerUid": { "type": "string", "description": "UID of the match winner (empty until FINISHED)." },
+        "winnerName": { "type": "string", "description": "Display name of the match winner." },
+        "lastActionLog": { "type": "string", "description": "Brief description of the latest move or event." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated on every room mutation." }
+      },
+      "required": [
+        "referenceCode", "hostUid", "gameType", "maxPlayers", "status",
+        "adminTestEnabled", "extraRollOnSix", "memberUids", "connectedUids",
+        "players", "gameState", "currentTurnIndex", "lastDice", "lastDiceRollerUid",
+        "turnNonce", "completedTurns", "completedRounds", "matchNumber",
+        "pendingTestRolls", "winnerUid", "winnerName", "lastActionLog",
+        "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Private multiplayer rooms indexed by 6-character Reference Code."
+    }
+  }
+}
